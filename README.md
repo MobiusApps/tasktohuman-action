@@ -1,5 +1,7 @@
 # TaskToHuman GitHub Action
 
+[![ci](https://github.com/MobiusApps/tasktohuman-action/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/MobiusApps/tasktohuman-action/actions/workflows/ci.yml)
+
 Ask a person in [TaskToHuman](https://tasktohuman.com) to approve, review or fill in something from any GitHub
 Actions workflow: a release approval, a data entry form, a content sign-off. The action creates a task of one of your
 task types, prints its link and gives its id as an output. It can also wait for the decision, and withdraw this task
