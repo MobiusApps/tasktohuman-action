@@ -1,0 +1,106 @@
+name: TaskToHuman
+description: Ask a person in TaskToHuman to approve, review or fill in a task from a workflow; optionally wait for the decision.
+author: TaskToHuman
+branding:
+  icon: user-check
+  color: blue
+
+inputs:
+  api-key:
+    description: "A TaskToHuman API key (tth_live_… or tth_test_…), from a secret. Masked in the log."
+    required: true
+  api-url:
+    description: "The TaskToHuman API's address."
+    required: false
+    default: https://api.tasktohuman.com
+  app-url:
+    description: "The TaskToHuman app's address, for the task-url output."
+    required: false
+    default: https://app.tasktohuman.com
+  task-type:
+    description: "The key of the task type to create a task of."
+    required: true
+  title:
+    description: "The task's title, up to 200 characters. Default: the task type's name. Shown in notifications; keep sensitive data out of it."
+    required: false
+  payload:
+    description: "The task type's fields as a JSON object string."
+    required: false
+  fields:
+    description: "The task type's fields as key=value lines (the value is the rest of the line). Number and yes/no fields become numbers and booleans. Combined with payload, fields win per key."
+    required: false
+  deadline-minutes:
+    description: "Minutes until the task's default action applies, 1 to 525600. Default: the task type's deadline."
+    required: false
+  owner:
+    description: "The id of a human of the workspace who gets the task first, instead of the task type's first step."
+    required: false
+  approvers:
+    description: "The people of the task type's open steps, as the JSON array POST /v1/tasks takes."
+    required: false
+  chain:
+    description: "This task's own chain, as the JSON array POST /v1/tasks takes (only for task types that allow it)."
+    required: false
+  urgency:
+    description: "normal or high."
+    required: false
+  callback-url:
+    description: "A public https URL that receives the decision. Default: the task type's callback URL."
+    required: false
+  idempotency-key:
+    description: "Names the real-world request. Running again with the same key and inputs returns the same task (replayed is then true) instead of creating a second one."
+    required: false
+  cancel-previous:
+    description: "After creating, withdraw this task type's open tasks created before this one. Use a task type dedicated to one pipeline."
+    required: false
+    default: "false"
+  wait:
+    description: "Wait until the task is finished (holds the runner while waiting)."
+    required: false
+    default: "false"
+  wait-timeout-minutes:
+    description: "Wait mode. How long to wait, 1 to 355 minutes. Give the step a larger timeout-minutes."
+    required: false
+    default: "60"
+  poll-interval-seconds:
+    description: "Wait mode. Seconds between two reads of the task, 5 to 300."
+    required: false
+    default: "15"
+  cancel-on-timeout:
+    description: "Wait mode. Withdraw the task when the wait times out."
+    required: false
+    default: "false"
+  fail-unless-approved:
+    description: "Wait mode. The step fails unless a person approved, approved with changes, or completed the task (also on a timeout)."
+    required: false
+    default: "true"
+
+outputs:
+  task-id:
+    description: "The task's id."
+  task-url:
+    description: "The task's page in the TaskToHuman app."
+  state:
+    description: "The task's state (open, notified, acknowledged, resolved, expired or cancelled); in wait mode, the last one read."
+  replayed:
+    description: "true when the idempotency key already had a task and that task was returned."
+  action:
+    description: "Wait mode. The decision (approved, rejected, edited, done, handed_back, expired or cancelled); empty when there is none."
+  automatic:
+    description: "Wait mode. true when no person decided (an expiry or the task type's default action)."
+  decided-by:
+    description: "Wait mode. The name of the person who decided (their id when the name is not known); empty when nobody did."
+  decided-at:
+    description: "Wait mode. When the task was decided (UTC, ISO 8601)."
+  fields:
+    description: "Wait mode. The response fields the person filled, as a JSON object. Written by a person; pass it through env, never into a run script."
+  payload:
+    description: "Wait mode. The edited values of an approval with changes, as JSON (null otherwise). Written by a person; pass it through env."
+  comment:
+    description: "Wait mode. What the person wrote. Written by a person; pass it through env, never into a run script."
+  timed-out:
+    description: "Wait mode. true when the wait ended without a decision."
+
+runs:
+  using: node24
+  main: index.mjs

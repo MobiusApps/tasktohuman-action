@@ -1,0 +1,14 @@
+{
+  "name": "tasktohuman-github-action",
+  "version": "1.0.0",
+  "private": true,
+  "description": "The TaskToHuman GitHub Action: create a task from a workflow, optionally wait for the decision. Not published to npm; referenced by commit SHA.",
+  "license": "MIT",
+  "type": "module",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "test": "node --test --test-reporter=spec \"test/*.test.mjs\""
+  }
+}
