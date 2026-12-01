@@ -152,10 +152,15 @@ describe("the README's references", () => {
     assert.doesNotMatch(outside, /tasktohuman-integrations\/github-action|github-action-v\d/);
   });
 
-  test("it names the releases page and the v1 tag, and claims nothing about a Marketplace listing", () => {
+  test("it names the releases page, the v1 tag and the Marketplace listing, near the top and in \"Use it\"", () => {
     assert.ok(README.includes("https://github.com/MobiusApps/tasktohuman-action/releases"));
     assert.ok(README.includes("`MobiusApps/tasktohuman-action@v1`"));
-    assert.doesNotMatch(README.slice(0, README.indexOf("\n## Releasing a version\n")), /Marketplace/);
+    const MARKETPLACE = "https://github.com/marketplace/actions/tasktohuman";
+    const useIt = README.indexOf("\n## Use it\n");
+    const useItEnd = README.indexOf("\n## ", useIt + 1);
+    assert.ok(README.slice(0, useIt).includes(`(${MARKETPLACE})`), "intro");
+    assert.ok(README.slice(useIt, useItEnd).includes(MARKETPLACE), "Use it");
+    for (const url of README.match(/https:\/\/github\.com\/marketplace\/[^\s)>]*/g)) assert.equal(url, MARKETPLACE);
   });
 });
 

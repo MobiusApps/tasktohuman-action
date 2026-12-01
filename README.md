@@ -5,6 +5,8 @@ Actions workflow: a release approval, a data entry form, a content sign-off. The
 task types, prints its link and gives its id as an output. It can also wait for the decision, and withdraw this task
 type's older open tasks first. Licence: MIT ([LICENSE](LICENSE)).
 
+Listed in the GitHub Marketplace: [TaskToHuman](https://github.com/marketplace/actions/tasktohuman).
+
 - A JavaScript action on the runner's own Node.js 24 (`runs.using: node24`), with no dependencies and nothing to
   install: it works on GitHub-hosted runners and on self-hosted runners (runner v2.328.0 or later; Linux, macOS,
   Windows). No `curl`, `jq` or Docker needed.
@@ -24,6 +26,7 @@ Pin a **full commit SHA**, as GitHub recommends for actions from another reposit
 each version is tagged `v<version>` (for example `v1.0.0`) and listed, with its commit, in this repository's
 [GitHub Releases](https://github.com/MobiusApps/tasktohuman-action/releases). The tag `v1` always points to the
 newest `1.x.y`, if you prefer to follow a major version (`MobiusApps/tasktohuman-action@v1`).
+The action is listed in the GitHub Marketplace at <https://github.com/marketplace/actions/tasktohuman>.
 
 Create the key in TaskToHuman (**Settings → API keys**), store it as a repository or environment secret (here
 `TTH_API_KEY`), and create the task type in the app first: the action creates tasks of an existing type.
