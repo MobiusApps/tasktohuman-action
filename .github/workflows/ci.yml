@@ -7,6 +7,8 @@
 name: ci
 
 on:
+  # By hand too (Actions tab, Run workflow): a run that failed to start cannot be re-run.
+  workflow_dispatch:
   push:
     branches: [main]
   pull_request:
