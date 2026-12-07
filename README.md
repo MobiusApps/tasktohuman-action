@@ -261,12 +261,16 @@ the tests on every push to `main` and every pull request.
 
 ## Releasing a version
 
-By hand, from a commit of `main` whose CI passed:
+1. In one commit, raise `package.json`'s version (`X.Y.Z`), give `CHANGELOG.md` a top entry
+   `## X.Y.Z (<YYYY-MM-DD>)` and name `vX.Y.Z` in the pinned example of "Use it". Within a major, changes are
+   additive (new optional inputs and outputs); a changed meaning is a new major.
+2. Push it to `main`. Once the tests pass, CI's `release` job (`.github/scripts/release.sh`) checks the above and that
+   the version is above every existing tag, tags the commit `vX.Y.Z`, moves `vX` to it and creates the GitHub Release
+   with the CHANGELOG entry and the commit's full SHA as its notes. A push that does not raise the version releases
+   nothing. A failed job can be re-run: what is already done is kept.
+3. The Marketplace listing is updated from the Release page: edit the new release, tick **Publish this Action to the
+   GitHub Marketplace** and update it.
 
-1. In one commit, raise `package.json`'s version (`X.Y.Z`) and give `CHANGELOG.md` a top entry
-   `## X.Y.Z (<YYYY-MM-DD>)`. Within a major, changes are additive (new optional inputs and outputs); a changed
-   meaning is a new major.
-2. Tag that commit `vX.Y.Z` and move the major tag `vX` to it:
-   `git tag vX.Y.Z && git tag -f vX && git push origin vX.Y.Z && git push -f origin vX`.
-3. Create a GitHub Release from the tag `vX.Y.Z`, with the CHANGELOG entry and the commit's full SHA as its notes,
-   and tick **Publish this Action to the GitHub Marketplace** to update the Marketplace page.
+`bash .github/scripts/release.sh --dry-run` shows locally what CI would do. By hand, if CI cannot: tag and push
+(`git tag vX.Y.Z && git tag -f vX && git push origin vX.Y.Z && git push -f origin vX`), then create the release from
+the tag `vX.Y.Z` on GitHub with the same notes.

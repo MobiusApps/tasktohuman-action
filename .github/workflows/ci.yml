@@ -1,9 +1,12 @@
 # The action's CI: plain ESM with no dependencies and no build, so nothing is installed. Checks that it stays so and
 # runs as node24 from index.mjs, then its tests against a local fake API (no network, no real TaskToHuman host).
-# Nothing is tagged or published here: a version is released by hand (README, "Releasing a version").
+# On a push to main, once the tests passed, `release` releases package.json's version if it has no tag yet: it tags
+# vX.Y.Z, moves vX and creates the GitHub Release (.github/scripts/release.sh; README, "Releasing a version"). Most
+# pushes do not raise the version, and it then says so and ends.
 #
-# The job runs on the project's self-hosted runner and skips pull requests from forks (the `if:`): this repository is
-# public, so a maintainer runs a fork's changes only after reviewing them.
+# The jobs run on the project's self-hosted runner. `test` skips pull requests from forks (the `if:`): this repository
+# is public, so a maintainer runs a fork's changes only after reviewing them. `release` never runs for a pull request,
+# a fork or a run started by hand.
 name: ci
 
 on:
@@ -49,3 +52,27 @@ jobs:
 
       - name: Test
         run: node --test --test-reporter=spec "test/*.test.mjs"
+
+  release:
+    needs: test
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && github.repository == 'MobiusApps/tasktohuman-action'
+    runs-on: [self-hosted, linux, x64, tasktohuman]
+    timeout-minutes: 5
+    permissions:
+      # Pushes the tags and creates the release.
+      contents: write
+    # One release at a time, never cancelled halfway.
+    concurrency:
+      group: release
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # git pushes the tags with the job's token; checkout removes it when the job ends.
+          persist-credentials: true
+
+      - name: Release package.json's version unless it is tagged
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_SHA: ${{ github.sha }}
+        run: bash .github/scripts/release.sh
