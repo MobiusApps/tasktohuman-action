@@ -4,6 +4,16 @@ The version of the TaskToHuman GitHub Action (`package.json`, the `User-Agent` i
 `v<version>` on the commit released with it, and `v<major>` moves to the newest version of that major (README,
 "Releasing a version"). Within a major, changes are additive: new optional inputs and outputs, never a changed meaning.
 
+## 1.1.0 (2026-12-07)
+
+- New optional input `files`: up to 10 files of the workspace (paths, one per line) that the people who answer see on
+  the task, such as a build report to approve. The action checks every path before sending anything (a file, inside
+  the workspace once symlinks are followed), uploads each file (`POST /v1/attachments`) and creates the task with
+  them, in the given order. On plans that include files on tasks; TaskToHuman never fetches a link.
+- New output `files`: the task's files as a JSON array (`[]` without files).
+- Refusals of an upload name the file and add what to do (not in the plan, storage full, type not accepted, too large,
+  the hourly upload limit).
+
 ## 1.0.0 (2026-11-30; moved here 2026-12-01)
 
 - Moved (2026-12-01) from the `github-action/` folder of `MobiusApps/tasktohuman-integrations` to the root of this

@@ -3,7 +3,9 @@
 // run against the fake API. No YAML library (no dependencies): a small reader for the parts used here.
 
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
 import { describe, test } from "node:test";
 import { TASK_ID, decided, fakeApi, runAction, task } from "./helpers.mjs";
 
@@ -168,7 +170,7 @@ describe("the README examples and the owner's pipeline", () => {
   const steps = [...README_STEPS.map((s, n) => ({ ...s, name: `README example step ${n + 1}` })), { ...actionSteps(OWNER_STEP)[0], name: "owner's caddy-approval step" }];
 
   test("found: every example that uses the action", () => {
-    assert.equal(README_STEPS.length, 4); // "Use it" and the three examples
+    assert.equal(README_STEPS.length, 5); // "Use it", "Attach files" and the three examples
     assert.ok(steps.every((s) => /^MobiusApps\/tasktohuman-action@(v1|<full commit SHA>|[0-9a-f]{40})( #|$)/.test(s.uses)), steps.map((s) => s.uses).join("\n"));
   });
 
@@ -181,12 +183,20 @@ describe("the README examples and the owner's pipeline", () => {
       const type = inputs["task-type"];
       const api = await fakeApi({
         [`GET /v1/task-types/${type}`]: [{ status: 200, body: { key: type, fields: [{ key: "amount", type: "number" }, { key: "recurring", type: "boolean" }] } }],
+        "POST /v1/attachments": (r) => ({ status: 201, body: { id: `file-${api.of("POST /v1/attachments").indexOf(r) + 1}`, size: 1 } }),
         "POST /v1/tasks": [{ status: 201, body: task({ task_type: type }) }],
         "GET /v1/tasks": [{ status: 200, body: { data: [] } }],
         [`GET /v1/tasks/${TASK_ID}`]: [{ status: 200, body: decided("approved", { fields: { contact: "ana@example.com" } }) }],
       });
+      // The example's files, in a workspace of their own.
+      const workspace = mkdtempSync(join(tmpdir(), "tth-readme-"));
+      const paths = (inputs.files ?? "").split("\n").filter(Boolean);
+      for (const path of paths) {
+        mkdirSync(dirname(join(workspace, path)), { recursive: true });
+        writeFileSync(join(workspace, path), "x");
+      }
       try {
-        const { code, log, outputs } = await runAction(api, { ...inputs, "api-url": api.url });
+        const { code, log, outputs } = await runAction(api, { ...inputs, "api-url": api.url }, { GITHUB_WORKSPACE: workspace });
         assert.equal(code, 0, log);
         assert.equal(outputs["task-id"], TASK_ID);
         const sent = api.of("POST /v1/tasks")[0].body;
@@ -194,7 +204,9 @@ describe("the README examples and the owner's pipeline", () => {
         if (inputs.payload) assert.equal(typeof sent.payload, "object");
         if (inputs.fields) assert.deepEqual([sent.payload.amount, sent.payload.recurring], [1250, true]);
         if (inputs.wait === "true") assert.equal(outputs.action, "approved");
+        if (paths.length) assert.deepEqual(sent.files, paths.map((_, n) => `file-${n + 1}`));
       } finally {
+        rmSync(workspace, { recursive: true, force: true });
         await api.close();
       }
     });

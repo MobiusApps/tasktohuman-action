@@ -41,6 +41,9 @@ inputs:
   chain:
     description: "This task's own chain, as the JSON array POST /v1/tasks takes (only for task types that allow it)."
     required: false
+  files:
+    description: "Files for the people who answer: paths relative to the workspace, one per line, at most 10, each a file inside the workspace. Uploaded, then attached in this order. Only on plans that include files on tasks."
+    required: false
   urgency:
     description: "normal or high."
     required: false
@@ -84,6 +87,8 @@ outputs:
     description: "The task's state (open, notified, acknowledged, resolved, expired or cancelled); in wait mode, the last one read."
   replayed:
     description: "true when the idempotency key already had a task and that task was returned."
+  files:
+    description: "The task's files as a JSON array (id, name, size, content_type, sha256, url), [] without files."
   action:
     description: "Wait mode. The decision (approved, rejected, edited, done, handed_back, expired or cancelled); empty when there is none."
   automatic:

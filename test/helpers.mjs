@@ -59,12 +59,14 @@ export async function fakeApi(routes) {
   const requests = [];
   const used = {};
   const server = createServer((req, res) => {
-    let raw = "";
-    req.on("data", (chunk) => (raw += chunk));
+    const chunks = [];
+    req.on("data", (chunk) => chunks.push(chunk));
     req.on("end", () => {
+      const raw = Buffer.concat(chunks);
       const url = new URL(req.url, "http://fake");
       const route = `${req.method} ${url.pathname}`;
-      const request = { route, query: Object.fromEntries(url.searchParams), headers: req.headers, body: raw ? JSON.parse(raw) : undefined };
+      const json = raw.length > 0 && (req.headers["content-type"] ?? "").startsWith("application/json");
+      const request = { route, query: Object.fromEntries(url.searchParams), headers: req.headers, raw, body: json ? JSON.parse(raw.toString("utf8")) : undefined };
       requests.push(request);
       let answer = routes[route];
       if (typeof answer === "function") answer = answer(request);
@@ -87,6 +89,31 @@ export async function fakeApi(routes) {
   };
 }
 
+/** The parts of a multipart/form-data request: [{ name, filename, contentType, content (Buffer) }]. */
+export function multipartParts(request) {
+  const boundary = /boundary=(?:"([^"]+)"|([^;]+))/.exec(request.headers["content-type"] ?? "");
+  if (!request.headers["content-type"]?.startsWith("multipart/form-data") || !boundary) throw new Error("not multipart");
+  const delimiter = Buffer.from(`--${boundary[1] ?? boundary[2]}`);
+  const parts = [];
+  let at = request.raw.indexOf(delimiter);
+  for (;;) {
+    const start = at + delimiter.length;
+    if (request.raw.subarray(start, start + 2).toString() === "--") break;
+    const next = request.raw.indexOf(delimiter, start);
+    const part = request.raw.subarray(start + 2, next - 2); // without the CRLF after the delimiter and before the next
+    const split = part.indexOf("\r\n\r\n");
+    const head = part.subarray(0, split).toString("utf8");
+    parts.push({
+      name: /name="([^"]*)"/.exec(head)?.[1],
+      filename: /filename="([^"]*)"/.exec(head)?.[1],
+      contentType: /content-type: *(.*)/i.exec(head)?.[1]?.trim(),
+      content: part.subarray(split + 4),
+    });
+    at = next;
+  }
+  return parts;
+}
+
 /** Parses a GITHUB_OUTPUT file written in the heredoc form; a name written twice keeps its last value (as GitHub). */
 export function parseOutputFile(text) {
   const values = {};
@@ -105,14 +132,15 @@ export function parseOutputFile(text) {
 }
 
 /**
- * Runs the action in-process against `api` with these inputs (names as in action.yml). Returns { code, log, outputs,
- * outputFile, sleeps }. The clock is fake: each sleep advances it at once.
+ * Runs the action in-process against `api` with these inputs (names as in action.yml) and other environment variables
+ * (`more`, such as GITHUB_WORKSPACE). Returns { code, log, outputs, outputFile, sleeps }. The clock is fake: each sleep
+ * advances it at once.
  */
-export async function runAction(api, inputs) {
+export async function runAction(api, inputs, more = {}) {
   const folder = mkdtempSync(join(tmpdir(), "tth-action-"));
   const outputFile = join(folder, "output");
   writeFileSync(outputFile, "");
-  const env = { GITHUB_OUTPUT: outputFile };
+  const env = { GITHUB_OUTPUT: outputFile, ...more };
   for (const [name, value] of Object.entries({ "api-key": KEY, "api-url": api?.url ?? "", ...inputs })) {
     env[`INPUT_${name.toUpperCase()}`] = String(value);
   }

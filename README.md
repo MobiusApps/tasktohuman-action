@@ -18,7 +18,7 @@ Listed in the GitHub Marketplace: [TaskToHuman](https://github.com/marketplace/a
 ## Use it
 
 ```yaml
-- uses: MobiusApps/tasktohuman-action@<full commit SHA> # v1.0.0
+- uses: MobiusApps/tasktohuman-action@<full commit SHA> # v1.1.0
   with:
     api-key: ${{ secrets.TTH_API_KEY }}
     task-type: release_approval
@@ -48,6 +48,7 @@ Create the key in TaskToHuman (**Settings → API keys**), store it as a reposit
 | `owner` | | The id of a human of the workspace who gets the task first. |
 | `approvers` | | The people of the task type's open steps, the JSON array `POST /v1/tasks` takes. |
 | `chain` | | This task's own chain, the JSON array `POST /v1/tasks` takes (task types that allow it). |
+| `files` | | Files for the people who answer: paths relative to the workspace, one per line, at most 10 ([Attach files](#attach-files)). |
 | `urgency` | `normal` | `normal` or `high`. |
 | `callback-url` | the task type's | A public https URL that receives the decision. |
 | `idempotency-key` | | Names the real-world request (`release-${{ github.sha }}`). Running again with the same key and inputs returns the same task, and `replayed` is `true`, instead of asking twice. |
@@ -66,6 +67,7 @@ Create the key in TaskToHuman (**Settings → API keys**), store it as a reposit
 | `task-url` | The task's page in the app. |
 | `state` | `open`, `notified`, `acknowledged`, `resolved`, `expired` or `cancelled`; in wait mode, the last one read. |
 | `replayed` | `true` when the `idempotency-key` already had a task and that task was returned. |
+| `files` | The task's files as a JSON array (`id`, `name`, `size`, `content_type`, `sha256`, `url`); `[]` without files. |
 | `action` | Wait mode: `approved`, `rejected`, `edited`, `done`, `handed_back`, `expired` or `cancelled`; empty without a decision. |
 | `automatic` | Wait mode: `true` when no person decided (an expiry or the task type's default action). Act on a decision only when it is `false`. |
 | `decided-by` | Wait mode: the name of the person who decided; empty when nobody did. |
@@ -82,6 +84,39 @@ injection). The examples below do so.
 Refusals stop the step with the API's problem `code` and `title` (and the field messages) as an error annotation. A
 429 is retried after its `Retry-After`, a 5xx or a lost connection after a short pause, up to 3 times; creating a task
 always sends an `Idempotency-Key` (yours, or one the action makes up), so a retry never creates a second task.
+
+## Attach files
+
+On plans that include files on tasks, `files` gives the people who answer files to look at, such as a build report to
+approve or a contract to check. They see them under the task's fields and download them.
+
+- One path per line, relative to the workspace (`GITHUB_WORKSPACE`, where `actions/checkout` puts the repository),
+  at most 10. Each must be a file inside the workspace, also after following symlinks. Wildcards are not expanded. A
+  path that breaks these rules stops the step before anything is sent.
+- The action uploads each file (`POST /v1/attachments`), one at a time, then creates the task with them, in the order
+  given. Each file's name is the last part of its path.
+- The same types and size limit as the files people send with an answer: PDF, PNG, JPEG, GIF, WebP, HEIC, plain text,
+  CSV, DOCX, XLSX, PPTX, ODT and ODS, checked by name and content, each up to 10 MB unless support set another size.
+  The files count toward your plan's attachment storage. At most 60 uploads per key and hour. Files are not
+  virus-scanned.
+- Only the file's bytes are sent: TaskToHuman never fetches a link. A URL in `payload` stays text.
+- Running again with the same `idempotency-key` uploads the files again and still returns the same task, as long as
+  the files' content and names are the same.
+- A refusal names the file and what to do: `feature_not_in_plan` (the plan has no files on tasks),
+  `attachment_storage_full`, `attachment_type_not_allowed`, `attachment_too_large`, a 429 for the hourly limit.
+
+```yaml
+- name: Ask for approval of the build report
+  uses: MobiusApps/tasktohuman-action@v1
+  with:
+    api-key: ${{ secrets.TTH_API_KEY }}
+    task-type: release_approval
+    title: "Release ${{ github.ref_name }}: approve the build report"
+    files: |
+      build/report.pdf
+      build/coverage.csv
+    idempotency-key: release-report-${{ github.sha }}
+```
 
 ## Wait, or let the decision start the next workflow
 

@@ -1,6 +1,6 @@
 {
   "name": "tasktohuman-github-action",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "private": true,
   "description": "The TaskToHuman GitHub Action: create a task from a workflow, optionally wait for the decision. Not published to npm; referenced by commit SHA.",
   "license": "MIT",

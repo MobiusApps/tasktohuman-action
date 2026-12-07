@@ -3,20 +3,20 @@
 
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, test } from "node:test";
 import { fileURLToPath } from "node:url";
-import { KEY, TASK_ID, decided, fakeApi, parseOutputFile, problem, runAction, task, withoutMaskLine } from "./helpers.mjs";
+import { KEY, TASK_ID, decided, fakeApi, multipartParts, parseOutputFile, problem, runAction, task, withoutMaskLine } from "./helpers.mjs";
 
 const created = { status: 201, headers: { Location: `/v1/tasks/${TASK_ID}` }, body: task() };
 const allLogs = [];
 
-async function scenario(routes, inputs) {
+async function scenario(routes, inputs, env) {
   const api = await fakeApi(routes);
   try {
-    const result = await runAction(api, { "task-type": "release_approval", ...inputs });
+    const result = await runAction(api, { "task-type": "release_approval", ...inputs }, env);
     allLogs.push(result.log);
     return { ...result, api };
   } finally {
@@ -58,6 +58,7 @@ describe("creating a task", () => {
       "task-url": `https://app.tasktohuman.com/tasks/${TASK_ID}`,
       state: "notified",
       replayed: "false",
+      files: "[]",
     });
     assert.match(outputText, /^task-id<<ghadelimiter_[0-9a-f-]+\n01a1e3a7-6489-7106-aa3a-c976287f9999\nghadelimiter_[0-9a-f-]+\n/);
     assert.match(log, /^::notice title=Task created in TaskToHuman::Task created with a test key: https:\/\/app\.tasktohuman\.com\/tasks\//m);
@@ -207,6 +208,152 @@ describe("inputs", () => {
       assert.equal(api.requests.length, 0);
       assert.match(log, /::error title=TaskToHuman%3A check the inputs::/);
       assert.match(log, message);
+    });
+  }
+});
+
+describe("files", () => {
+  // A workspace with two files, a folder, and links inside and outside; `outside` is a file next to it.
+  const root = mkdtempSync(join(tmpdir(), "tth-files-"));
+  const workspace = join(root, "workspace");
+  mkdirSync(join(workspace, "build", "folder"), { recursive: true });
+  writeFileSync(join(workspace, "build", "report.pdf"), Buffer.from([0x25, 0x50, 0x44, 0x46, 0x00, 0xff, 0x0d, 0x0a]));
+  writeFileSync(join(workspace, "notes.txt"), "Line one\r\nline two");
+  writeFileSync(join(root, "outside.txt"), "secret");
+  symlinkSync(join(root, "outside.txt"), join(workspace, "leak.txt"));
+  symlinkSync(join(workspace, "notes.txt"), join(workspace, "notes-link.txt"));
+  const env = { GITHUB_WORKSPACE: workspace };
+  process.on("exit", () => rmSync(root, { recursive: true, force: true }));
+
+  const staged = (id, name, size) => ({ status: 201, body: { id, name, size, content_type: "application/octet-stream", sha256: "ab", expires_at: "2026-12-01T10:00:00.000Z" } });
+  const uploads = () => [staged("file-1", "report.pdf", 8), staged("file-2", "notes.txt", 18)];
+  const listed = [
+    { id: "file-1", name: "report.pdf", size: 8, content_type: "application/pdf", sha256: "ab", url: "https://api.example.test/v1/tasks/x/attachments/file-1" },
+    { id: "file-2", name: "notes.txt", size: 18, content_type: "text/plain", sha256: "cd", url: "https://api.example.test/v1/tasks/x/attachments/file-2" },
+  ];
+  const withFiles = { status: 201, body: task({ files: listed }) };
+
+  test("uploads each file as the multipart part file, in order, then creates the task with the ids", async () => {
+    const { code, outputs, log, api } = await scenario(
+      { "POST /v1/attachments": uploads(), "POST /v1/tasks": [withFiles] },
+      { files: "build/report.pdf\n\n  notes-link.txt  \n" },
+      env,
+    );
+    assert.equal(code, 0, log);
+    assert.deepEqual(api.requests.map((r) => r.route), ["POST /v1/attachments", "POST /v1/attachments", "POST /v1/tasks"]);
+    const [first, second] = api.of("POST /v1/attachments").map((r) => {
+      assert.equal(r.headers.authorization, `Bearer ${KEY}`);
+      assert.equal(r.headers["idempotency-key"], undefined);
+      return multipartParts(r);
+    });
+    assert.deepEqual(first.map((p) => [p.name, p.filename, p.contentType]), [["file", "report.pdf", "application/octet-stream"]]);
+    assert.deepEqual(first[0].content, readFileSync(join(workspace, "build", "report.pdf"))); // bytes as they are
+    assert.deepEqual(second.map((p) => [p.name, p.filename, p.content.toString()]), [["file", "notes-link.txt", "Line one\r\nline two"]]);
+    assert.deepEqual(api.of("POST /v1/tasks")[0].body, { task_type: "release_approval", files: ["file-1", "file-2"] });
+    assert.deepEqual(JSON.parse(outputs.files), listed);
+    assert.match(log, /^Uploaded build\/report\.pdf \(8 bytes\)\.$/m);
+  });
+
+  test("a rerun with the same idempotency key uploads again and gets the same task", async () => {
+    const routes = () => ({
+      "POST /v1/attachments": uploads(),
+      "POST /v1/tasks": [withFiles],
+    });
+    const first = await scenario(routes(), { files: "build/report.pdf\nnotes.txt", "idempotency-key": "report-7" }, env);
+    const replay = { status: 200, headers: { "Idempotent-Replayed": "true" }, body: task({ files: listed }) };
+    const again = await scenario({ ...routes(), "POST /v1/tasks": [replay] }, { files: "build/report.pdf\nnotes.txt", "idempotency-key": "report-7" }, env);
+    for (const run of [first, again]) {
+      assert.equal(run.code, 0);
+      assert.equal(run.api.of("POST /v1/attachments").length, 2);
+      const [sent] = run.api.of("POST /v1/tasks");
+      assert.equal(sent.headers["idempotency-key"], "report-7");
+      assert.deepEqual(sent.body.files, ["file-1", "file-2"]);
+    }
+    assert.deepEqual([first.outputs.replayed, again.outputs.replayed], ["false", "true"]);
+    assert.equal(again.outputs["task-id"], first.outputs["task-id"]);
+    assert.equal(again.outputs.files, first.outputs.files);
+  });
+
+  test("a 429 on an upload waits for Retry-After and uploads again", async () => {
+    const limited = problem(429, "rate_limited", "Too many requests.");
+    limited.headers["Retry-After"] = "2";
+    const { code, sleeps, api } = await scenario(
+      { "POST /v1/attachments": [limited, staged("file-1", "notes.txt", 18)], "POST /v1/tasks": [created] },
+      { files: "notes.txt" },
+      env,
+    );
+    assert.equal(code, 0);
+    assert.deepEqual(sleeps, [2000]);
+    assert.equal(api.of("POST /v1/attachments").length, 2);
+    assert.deepEqual(api.of("POST /v1/tasks")[0].body.files, ["file-1"]);
+  });
+
+  const eleven = Array.from({ length: 11 }, () => "notes.txt").join("\n");
+  for (const [name, files, more, message] of [
+    ["more than 10", eleven, env, /files: at most 10 files, not 11\./],
+    ["a missing file", "notes.txt\nbuild/missing.pdf", env, /files: build\/missing\.pdf does not exist in the workspace\./],
+    ["a folder", "build/folder", env, /files: build\/folder is not a file\./],
+    ["a path out of the workspace", "../outside.txt", env, /files: \.\.\/outside\.txt is outside the workspace\./],
+    ["an absolute path out of the workspace", join(root, "outside.txt"), env, /is outside the workspace\./],
+    ["a link that leads out of the workspace", "leak.txt", env, /files: leak\.txt is outside the workspace\./],
+    ["the workspace itself", ".", env, /files: \. is not a file\./],
+    ["no GITHUB_WORKSPACE", "notes.txt", {}, /files needs GITHUB_WORKSPACE/],
+  ]) {
+    test(`refused before any request: ${name}`, async () => {
+      const { code, log, api } = await scenario({ "POST /v1/attachments": uploads(), "POST /v1/tasks": [created] }, { files }, more);
+      assert.equal(code, 1);
+      assert.equal(api.requests.length, 0);
+      assert.match(log, /::error title=TaskToHuman%3A check the inputs::/);
+      assert.match(log, message);
+      assert.doesNotMatch(log, /secret/);
+    });
+  }
+
+  for (const [name, answer, message] of [
+    [
+      "not in the plan",
+      problem(403, "feature_not_in_plan", "Your plan doesn't include this feature.", { feature: "page.task_files" }),
+      /files: notes\.txt: Your plan doesn't include this feature\. \(HTTP 403, feature_not_in_plan\) \| feature: page\.task_files \| Files on tasks need a plan that includes them/,
+    ],
+    ["storage full", problem(403, "attachment_storage_full", "The attachment storage is full."), /files: notes\.txt: The attachment storage is full\. \(HTTP 403, attachment_storage_full\) \| The organization's attachment storage is full/],
+    [
+      "a type not allowed",
+      problem(400, "validation_failed", "Some fields need your attention.", { errors: { file: [{ code: "attachment_type_not_allowed", message: "This file type isn't accepted." }] } }),
+      /files: notes\.txt: Some fields need your attention\. \(HTTP 400, validation_failed\) \| file: This file type isn't accepted\. \[attachment_type_not_allowed\] \| Accepted: PDF/,
+    ],
+    ["too large", problem(413, "attachment_too_large", "The file is too large.", { max: 10485760 }), /files: notes\.txt: The file is too large\. \(HTTP 413, attachment_too_large\) \| max: 10485760 \| The file is over the size limit/],
+    [
+      "the hourly upload limit",
+      { ...problem(429, "rate_limited", "Too many requests."), headers: { "Content-Type": "application/problem+json", "Retry-After": "1800" } },
+      /files: notes\.txt \(at most 60 uploads per key and hour\): Too many requests\. \(HTTP 429, rate_limited\)/,
+    ],
+  ]) {
+    test(`an upload refused (${name}): reported, nothing created`, async () => {
+      const { code, log, api } = await scenario({ "POST /v1/attachments": [answer], "POST /v1/tasks": [created] }, { files: "notes.txt\nbuild/report.pdf" }, env);
+      assert.equal(code, 1);
+      assert.equal(api.of("POST /v1/attachments").length, 1);
+      assert.equal(api.of("POST /v1/tasks").length, 0);
+      assert.match(log, new RegExp(`^::error title=TaskToHuman::${message.source}`, "m"));
+    });
+  }
+
+  for (const [name, answer, message] of [
+    [
+      "a file id refused",
+      problem(400, "validation_failed", "Some fields need your attention.", { errors: { "files.0": [{ code: "task_file_invalid", message: "This file can't be used." }] } }),
+      /files\.0: This file can't be used\. \[task_file_invalid\] \| An uploaded file was refused/,
+    ],
+    [
+      "too many files",
+      problem(400, "validation_failed", "Some fields need your attention.", { errors: { files: [{ code: "attachments_too_many", message: "Too many files." }] } }),
+      /files: Too many files\. \[attachments_too_many\] \| A task takes at most 10 files\./,
+    ],
+  ]) {
+    test(`the task refused (${name}): reported`, async () => {
+      const { code, log, outputs } = await scenario({ "POST /v1/attachments": [staged("file-1", "notes.txt", 18)], "POST /v1/tasks": [answer] }, { files: "notes.txt" }, env);
+      assert.equal(code, 1);
+      assert.match(log, message);
+      assert.deepEqual(outputs, {});
     });
   }
 });
